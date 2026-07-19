@@ -1,0 +1,101 @@
+name: Central OWASP ZAP DAST
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: read
+  issues: write
+  actions: read
+  id-token: write
+
+jobs:
+  prepare:
+    runs-on: [self-hosted, security, dast]
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Python dependencies
+        run: python3 -m pip install --quiet pyyaml
+
+      - name: Build scan matrix from targets.yaml
+        id: build
+        run: python3 scripts/build-zap-matrix.py
+
+  zap-baseline:
+    needs: prepare
+    runs-on: [self-hosted, security, dast]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate runner prerequisites
+        run: |
+          docker --version
+          python3 --version
+          chmod +x scripts/run-zap.sh
+
+      - name: Run OWASP ZAP baseline scan
+        run: ./scripts/run-zap.sh "${{ matrix.name }}" "${{ matrix.url }}"
+
+      - name: Upload ZAP reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-report-${{ matrix.name }}
+          path: reports/${{ matrix.name }}/
+
+      - name: Check for ZAP report
+        id: report
+        if: always()
+        run: |
+          if [ -f "reports/${{ matrix.name }}/zap-report.md" ]; then
+            echo "exists=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "exists=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Create GitHub issue for findings
+        if: steps.report.outputs.exists == 'true'
+        uses: peter-evans/create-issue-from-file@v5
+        with:
+          title: "OWASP ZAP findings - ${{ matrix.name }}"
+          content-filepath: reports/${{ matrix.name }}/zap-report.md
+          labels: security,dast,zap,${{ matrix.name }}
+
+      - name: Create Jira ticket (optional)
+        if: always() && vars.JIRA_ENABLED == 'true'
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          JIRA_PROJECT_KEY: ${{ vars.JIRA_PROJECT_KEY }}
+        run: |
+          python3 -m pip install --quiet requests
+          python3 scripts/create-jira-ticket.py \
+            --report "reports/${{ matrix.name }}/zap-report.json" \
+            --target "${{ matrix.name }}" \
+            --owner "${{ matrix.owner }}" \
+            --skip-if-unconfigured
+
+      - name: Upload reports to S3 (optional)
+        if: always() && vars.DAST_REPORTS_BUCKET != ''
+        run: |
+          aws s3 sync "reports/${{ matrix.name }}/" \
+            "s3://${{ vars.DAST_REPORTS_BUCKET }}/zap/${{ matrix.name }}/${{ github.run_id }}/"
+
+      - name: Evaluate severity gate (Phase 5 only)
+        if: vars.ZAP_BLOCK_ON_HIGH == 'true'
+        run: |
+          python3 scripts/evaluate-severity-gate.py \
+            --report "reports/${{ matrix.name }}/zap-report.json" \
+            --gate "${{ matrix.severity_gate }}"

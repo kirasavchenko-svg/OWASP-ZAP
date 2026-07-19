@@ -1,0 +1,36 @@
+targets:
+  - name: customer-app-staging
+    enabled: false
+    url: https://customer-staging.example.com
+    owner: team-customer
+    severity_gate: high
+
+  - name: broker-portal-staging
+    enabled: false
+    url: https://broker-staging.example.com
+    owner: team-broker
+    severity_gate: high
+
+  - name: fgrp-fr-staging
+    enabled: true
+    url: https://stag-fr.fgrp.net
+    owner: team-fgrp
+    severity_gate: high
+
+  - name: fgrp-de-staging
+    enabled: true
+    url: https://stag-de.fgrp.net
+    owner: team-fgrp
+    severity_gate: high
+
+  - name: candid-backoffice
+    enabled: true
+    url: https://backoffice.candid.co.uk
+    owner: team-candid
+    severity_gate: high
+
+  - name: fitness-challenge-preprod
+    enabled: true
+    url: https://preprod.fitnesschallenge.clark.io
+    owner: team-fitness
+    severity_gate: high
